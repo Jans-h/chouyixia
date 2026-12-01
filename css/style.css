@@ -662,7 +662,7 @@ h1, h2, h3, p { margin: 0; }
 .flip-card {
   position: relative;
   perspective: 900px;
-  will-change: transform;
+  -webkit-perspective: 900px;
 }
 .flip-inner {
   position: relative;
@@ -686,7 +686,8 @@ h1, h2, h3, p { margin: 0; }
   background: linear-gradient(158deg, #332a5e, #171129 70%);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 12px 26px rgba(0, 0, 0, 0.45);
-  transition: opacity 0.18s linear 0.22s, visibility 0s linear 0.22s;
+  opacity: 1;
+  transition: opacity 0s linear 0.34s;
 }
 .flip-back::before {
   content: "";
@@ -709,8 +710,7 @@ h1, h2, h3, p { margin: 0; }
 .flip-front {
   transform: rotateY(180deg) translateZ(0.1px);
   opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.18s linear 0.22s, visibility 0s linear 0.22s;
+  transition: opacity 0s linear 0.34s;
   background: linear-gradient(158deg, #a78bfa, #22d3ee);
   border: 1px solid rgba(255, 255, 255, 0.55);
   box-shadow: 0 12px 30px rgba(139, 92, 246, 0.35);
@@ -736,13 +736,10 @@ h1, h2, h3, p { margin: 0; }
 .flip-card.is-flipped .flip-inner { transform: rotateY(180deg); }
 .flip-card.is-flipped .flip-front {
   opacity: 1;
-  visibility: visible;
-  transition-delay: 0s;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55), 0 18px 46px rgba(139, 92, 246, 0.55);
 }
 .flip-card.is-flipped .flip-back {
   opacity: 0;
-  visibility: hidden;
 }
 .card-fan .flip-card.is-out {
   opacity: 0;
@@ -1746,5 +1743,6 @@ h1, h2, h3, p { margin: 0; }
   .orb::before, .orb-ring, .draw-shine, .live-dot { animation: none; }
   .spot-light { transition: none; }
   .card-stage.is-shuffling .flip-card { animation: none; }
+  .flip-inner, .flip-back, .flip-front { transition: none; }
   .result-name { animation: none; }
 }
