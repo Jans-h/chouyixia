@@ -41,6 +41,38 @@
     { id: "cards", name: "翻牌", desc: "3D 翻牌", icon: "🃏" }
   ];
 
+  var GUIDE_STEPS = [
+    {
+      target: "#btnRoster",
+      place: "bottom",
+      pad: 7,
+      title: "先把名单放进来",
+      desc: "点右上角的「名单」，把班级名单粘进去。换行、逗号、顿号都能分；保存后还能存成「三年二班」这样的预设。"
+    },
+    {
+      target: "#controlRow",
+      place: "top",
+      pad: 8,
+      title: "一次抽几个人",
+      desc: "用底部加减号选人数，最多 30 人。开着「抽中移除」，抽过的人下一轮不会重复出现；想重复抽就关掉它。"
+    },
+    {
+      target: "#btnDraw",
+      place: "top",
+      pad: 8,
+      title: "开始抽签",
+      desc: "点中间的大圆球，或点这个按钮开始。幸运轮盘、老虎机、聚光灯、翻牌四种动画，可以在设置里换。"
+    },
+    {
+      target: "#btnSettings",
+      place: "bottom",
+      pad: 7,
+      title: "调成你的课堂样子",
+      desc: "设置里可以换动画、上传班级照片当背景、开关音效。名单和设置只保存在这台设备上，不会上传。",
+      next: "开始使用"
+    }
+  ];
+
   var state = null;
   var busy = false;
   var openSheetId = null;
@@ -49,6 +81,9 @@
   var saveWarned = false;
   var saveTimer = 0;
   var bgResizeTimer = 0;
+  var guideStep = 0;
+  var guideOpen = false;
+  var guideLastFocus = null;
 
   /* ---------- 小工具 ---------- */
 
@@ -118,7 +153,8 @@
       sound: true,
       bg: { kind: "preset", preset: "aurora", image: "", dim: 30, blur: 0, x: 0, y: 0, zoom: 1, rotate: 0 },
       history: [],
-      presets: []
+      presets: [],
+      guideSeen: false
     };
   }
 
@@ -235,6 +271,8 @@
       }
       out.history = hist;
     }
+
+    out.guideSeen = s.guideSeen === true;
 
     return out;
   }
@@ -1918,6 +1956,137 @@
     modalAction = null;
   }
 
+  /* ---------- 新手引导 ---------- */
+
+  function renderGuideDots() {
+    var wrap = $("guideDots");
+    if (!wrap) return;
+    while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
+    for (var i = 0; i < GUIDE_STEPS.length; i++) {
+      var dot = el("span", "guide-dot" + (i === guideStep ? " is-on" : ""));
+      wrap.appendChild(dot);
+    }
+  }
+
+  function positionGuide() {
+    if (!guideOpen) return;
+    var step = GUIDE_STEPS[guideStep];
+    var target = document.querySelector(step.target);
+    var hole = $("guideHole");
+    var card = $("guideCard");
+    if (!hole || !card) return;
+
+    if (!target) {
+      hole.style.opacity = "0";
+      card.classList.remove("is-top");
+      return;
+    }
+
+    var rect = target.getBoundingClientRect();
+    var pad = step.pad || 8;
+    var left = clamp(rect.left - pad, 6, window.innerWidth - 6);
+    var top = clamp(rect.top - pad, 6, window.innerHeight - 6);
+    var width = Math.max(28, Math.min(window.innerWidth - 12, rect.width + pad * 2));
+    var height = Math.max(28, Math.min(window.innerHeight - 12, rect.height + pad * 2));
+    var radius = parseFloat(window.getComputedStyle(target).borderTopLeftRadius) || 16;
+    hole.style.opacity = "1";
+    hole.style.left = left + "px";
+    hole.style.top = top + "px";
+    hole.style.width = width + "px";
+    hole.style.height = height + "px";
+    hole.style.borderRadius = Math.max(12, radius + 4) + "px";
+
+    var useTop = step.place === "top";
+    card.classList.toggle("is-top", useTop);
+  }
+
+  function renderGuide() {
+    var step = GUIDE_STEPS[guideStep];
+    if (!step) return;
+    $("guideStepNum").textContent = String(guideStep + 1);
+    $("guideStepTotal").textContent = String(GUIDE_STEPS.length);
+    $("guideTitle").textContent = step.title;
+    $("guideDesc").textContent = step.desc;
+    $("guidePrev").hidden = guideStep === 0;
+    $("guideNext").textContent = step.next || (guideStep === GUIDE_STEPS.length - 1 ? "开始使用" : "下一步");
+    renderGuideDots();
+    positionGuide();
+  }
+
+  function openGuide() {
+    if (busy) {
+      toast("等这一轮抽完再看引导");
+      return;
+    }
+    if (openSheetId) closeSheet();
+    if (!$("modal").hidden) closeModal();
+    if (!$("resultPanel").hidden) hideResult(true);
+    guideStep = 0;
+    guideOpen = true;
+    guideLastFocus = document.activeElement;
+    $("guide").hidden = false;
+    document.body.classList.add("guide-open");
+    renderGuide();
+    window.setTimeout(function () {
+      positionGuide();
+      var next = $("guideNext");
+      if (next && typeof next.focus === "function") {
+        try { next.focus({ preventScroll: true }); } catch (e) { next.focus(); }
+      }
+    }, 40);
+  }
+
+  function closeGuide() {
+    if (!guideOpen) return;
+    guideOpen = false;
+    $("guide").hidden = true;
+    document.body.classList.remove("guide-open");
+    if (!state.guideSeen) {
+      state.guideSeen = true;
+      save();
+    }
+    var back = guideLastFocus;
+    guideLastFocus = null;
+    if (back && typeof back.focus === "function") {
+      try { back.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+    }
+  }
+
+  function nextGuide() {
+    if (!guideOpen) return;
+    if (guideStep >= GUIDE_STEPS.length - 1) {
+      closeGuide();
+      toast("可以开始抽签了");
+      return;
+    }
+    guideStep++;
+    renderGuide();
+    var next = $("guideNext");
+    if (next && typeof next.focus === "function") {
+      try { next.focus({ preventScroll: true }); } catch (e) { next.focus(); }
+    }
+  }
+
+  function prevGuide() {
+    if (!guideOpen || guideStep <= 0) return;
+    guideStep--;
+    renderGuide();
+    var prev = $("guidePrev");
+    if (prev && typeof prev.focus === "function") {
+      try { prev.focus({ preventScroll: true }); } catch (e) { prev.focus(); }
+    }
+  }
+
+  function maybeShowGuide() {
+    var force = false;
+    try { force = new URLSearchParams(window.location.search).get("guide") === "1"; } catch (e) { /* ignore */ }
+    if (!force && state.guideSeen) return;
+    window.setTimeout(function () {
+      if (guideOpen || busy || openSheetId || !$("modal").hidden) return;
+      openGuide();
+    }, 700);
+  }
+
   /* ---------- 事件 ---------- */
 
   function bindEvents() {
@@ -1937,6 +2106,14 @@
     $("btnRoster").addEventListener("click", function () { openSheet("sheetRoster"); });
     $("btnSettings").addEventListener("click", function () { openSheet("sheetSettings"); });
     $("sheetBackdrop").addEventListener("click", closeSheet);
+
+    $("btnShowGuide").addEventListener("click", function () {
+      closeSheet();
+      window.setTimeout(openGuide, 380);
+    });
+    $("guideSkip").addEventListener("click", closeGuide);
+    $("guideNext").addEventListener("click", nextGuide);
+    $("guidePrev").addEventListener("click", prevGuide);
 
     var closers = document.querySelectorAll("[data-close]");
     for (var i = 0; i < closers.length; i++) {
@@ -2087,6 +2264,12 @@
     });
 
     document.addEventListener("keydown", function (e) {
+      if (guideOpen) {
+        if (e.key === "Escape") { e.preventDefault(); closeGuide(); return; }
+        if (e.key === "ArrowRight") { e.preventDefault(); nextGuide(); return; }
+        if (e.key === "ArrowLeft") { e.preventDefault(); prevGuide(); return; }
+        return;
+      }
       if (e.key === "Escape") {
         if (!$("modal").hidden) { closeModal(); return; }
         if (openSheetId) { closeSheet(); return; }
@@ -2123,6 +2306,7 @@
 
   function bindViewport() {
     window.addEventListener("resize", function () {
+      if (guideOpen) positionGuide();
       if (!state || state.bg.kind !== "image") return;
       window.clearTimeout(bgResizeTimer);
       bgResizeTimer = window.setTimeout(function () {
@@ -2143,6 +2327,7 @@
     renderAll();
     renderAnimGrid();
     renderBgGrid();
+    maybeShowGuide();
     registerSW();
   }
 

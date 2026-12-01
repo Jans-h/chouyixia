@@ -93,7 +93,7 @@
     </main>
 
     <footer class="controls">
-      <div class="control-row">
+      <div class="control-row" id="controlRow">
         <div class="stepper" role="group" aria-label="抽取人数">
           <button class="step-btn" id="btnMinus" type="button" aria-label="减少人数">−</button>
           <span class="step-value"><b id="countValue">1</b><span>人</span></span>
@@ -204,6 +204,11 @@
         <div class="history-list" id="historyList"></div>
       </div>
 
+      <div class="group">
+        <div class="group-head"><h3>帮助</h3><span>随时可以重看</span></div>
+        <button class="btn subtle" id="btnShowGuide" type="button">查看新手引导</button>
+      </div>
+
       <div class="group danger-group">
         <button class="btn subtle danger-text" id="btnRestoreAll" type="button">恢复全部名单</button>
         <button class="btn subtle danger-text" id="btnClearHistory" type="button">清空抽取记录</button>
@@ -222,6 +227,26 @@
       <button class="btn quiet" id="modalCancel" type="button">取消</button>
       <button class="btn danger" id="modalConfirm" type="button">确定</button>
     </div>
+  </div>
+
+  <div class="guide" id="guide" hidden>
+    <div class="guide-backdrop" aria-hidden="true"></div>
+    <div class="guide-hole" id="guideHole" aria-hidden="true"></div>
+    <section class="guide-card" id="guideCard" role="dialog" aria-modal="true" aria-labelledby="guideTitle" aria-describedby="guideDesc" tabindex="-1">
+      <div class="guide-top">
+        <span class="guide-kicker">新手引导 <b id="guideStepNum">1</b>/<span id="guideStepTotal">4</span></span>
+        <button class="guide-skip" id="guideSkip" type="button">跳过</button>
+      </div>
+      <h2 id="guideTitle">先把名单放进来</h2>
+      <p id="guideDesc"></p>
+      <div class="guide-foot">
+        <div class="guide-dots" id="guideDots" aria-hidden="true"></div>
+        <div class="guide-actions">
+          <button class="btn quiet guide-prev" id="guidePrev" type="button">上一步</button>
+          <button class="btn primary guide-next" id="guideNext" type="button">下一步</button>
+        </div>
+      </div>
+    </section>
   </div>
 </div>
 
