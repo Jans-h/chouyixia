@@ -842,6 +842,8 @@
   }
 
   var SPOT_MAX_CHIPS = 48;
+  var CARD_SHUFFLES = ["fan", "cut", "cascade"];
+  var cardShuffleCursor = 0;
 
   function shuffleCopy(arr) {
     var out = arr.slice();
@@ -914,57 +916,209 @@
           };
         }
 
-        function moveLight(light, x, y, ms) {
-          light.style.transition = "transform " + ms + "ms cubic-bezier(.2,.8,.2,1), opacity .3s ease, filter .3s ease";
+        var chipInfo = [];
+        for (var ci = 0; ci < chips.length; ci++) {
+          var cr = chips[ci].getBoundingClientRect();
+          var cp = centerOf(chips[ci]);
+          chipInfo.push({
+            node: chips[ci],
+            name: chips[ci].getAttribute("data-name"),
+            x: cp.x,
+            y: cp.y,
+            hitR: Math.max(28, Math.min(50, cr.width * 0.58)),
+            until: 0
+          });
+        }
+
+        function clearBeams() {
+          for (var cb = 0; cb < chipInfo.length; cb++) {
+            chipInfo[cb].node.classList.remove("is-beam");
+            chipInfo[cb].until = 0;
+          }
+        }
+
+        function easeInOutCubic(t) {
+          return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        }
+
+        function setLight(light, x, y) {
           light.style.transform = "translate3d(" + x + "px," + y + "px,0) translate(-50%,-50%)";
         }
 
-        var lights = [];
-        var colors = [];
+        var nowFn = (window.performance && window.performance.now)
+          ? function () { return window.performance.now(); }
+          : function () { return Date.now(); };
+        var reduceMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+        var beams = [];
         for (var i = 0; i < targets.length; i++) {
           var hue = (265 + i * 47) % 360;
           var color = "hsl(" + hue + ", 90%, 66%)";
-          colors.push(color);
           var light = el("div", "spot-light");
           light.style.setProperty("--c", color);
           light.setAttribute("data-target", targets[i]);
           stage.appendChild(light);
-          lights.push(light);
 
-          var startChip = chips[Math.floor(Math.random() * chips.length)];
-          var start = centerOf(startChip);
-          light.style.transition = "none";
-          light.style.transform = "translate3d(" + start.x + "px," + start.y + "px,0) translate(-50%,-50%)";
-          void light.offsetWidth;
+          var startChip = chipInfo[Math.floor(Math.random() * chipInfo.length)];
+          var startX = startChip.x + (Math.random() * 2 - 1) * 9;
+          var startY = startChip.y + (Math.random() * 2 - 1) * 9;
+          setLight(light, startX, startY);
+          beams.push({
+            el: light,
+            color: color,
+            targetName: targets[i],
+            currentChip: startChip,
+            x: startX,
+            y: startY,
+            fromX: startX,
+            fromY: startY,
+            toX: startX,
+            toY: startY,
+            legStart: 0,
+            legDur: 520,
+            mode: "sweep",
+            lockFromX: startX,
+            lockFromY: startY,
+            lockToX: startX,
+            lockToY: startY,
+            lockStart: 0,
+            lockDur: reduceMotion ? 160 : 360,
+            locked: false
+          });
         }
 
-        var sweep = window.setInterval(function () {
-          for (var k = 0; k < lights.length; k++) {
-            if (lights[k].classList.contains("is-locked")) continue;
-            var randomChip = chips[Math.floor(Math.random() * chips.length)];
-            var pos = centerOf(randomChip);
-            moveLight(lights[k], pos.x, pos.y, 230);
-          }
-          Sound.tick();
-        }, 190);
+        stage.setAttribute("data-beam-hits", "0");
+        var beamHits = 0;
+        var startAt = nowFn();
+        var lockAt = startAt + (reduceMotion ? 700 : 2300);
+        var rafId = 0;
+        var finished = false;
 
-        window.setTimeout(function () {
-          window.clearInterval(sweep);
-          for (var m = 0; m < lights.length; m++) {
-            var targetName = targets[m];
-            var targetChip = chipMap[targetName];
-            if (!targetChip) continue;
-            var tp = centerOf(targetChip);
-            moveLight(lights[m], tp.x, tp.y, 300);
-            lights[m].classList.add("is-locked");
-            lights[m].setAttribute("data-name", targetName);
-            targetChip.classList.add("is-lit");
-            targetChip.style.setProperty("--lit-color", colors[m]);
+        function pickNext(beam) {
+          var best = null;
+          for (var tries = 0; tries < 12; tries++) {
+            var c = chipInfo[Math.floor(Math.random() * chipInfo.length)];
+            var dx = c.x - beam.x;
+            var dy = c.y - beam.y;
+            if (c !== beam.currentChip && dx * dx + dy * dy > 55 * 55) {
+              best = c;
+              break;
+            }
+            if (!best) best = c;
           }
+          beam.currentChip = best;
+          beam.fromX = beam.x;
+          beam.fromY = beam.y;
+          beam.toX = best.x;
+          beam.toY = best.y;
+          beam.legStart = nowFn();
+          beam.legDur = 420 + Math.random() * 260;
+          Sound.tick();
+        }
+
+        function beginLock(beam, now) {
+          var tc = chipMap[beam.targetName];
+          var p = tc ? centerOf(tc) : { x: beam.x, y: beam.y };
+          beam.mode = "lock";
+          beam.lockFromX = beam.x;
+          beam.lockFromY = beam.y;
+          beam.lockToX = p.x;
+          beam.lockToY = p.y;
+          beam.lockStart = now;
+          beam.lockDur = reduceMotion ? 160 : 360;
+        }
+
+        function finishAll() {
+          if (finished) return;
+          finished = true;
+          if (rafId) window.cancelAnimationFrame(rafId);
           stage.classList.add("is-locked");
+          clearBeams();
           Sound.thud();
-          window.setTimeout(resolve, 460);
-        }, 2300);
+          window.setTimeout(resolve, 420);
+        }
+
+        function frame(now) {
+          if (finished) return;
+          var allLocked = true;
+          for (var bi = 0; bi < beams.length; bi++) {
+            var beam = beams[bi];
+            if (beam.locked) continue;
+            allLocked = false;
+
+            if (beam.mode === "sweep") {
+              if (now >= lockAt) {
+                beginLock(beam, now);
+              } else {
+                var t = (now - beam.legStart) / beam.legDur;
+                if (t >= 1) {
+                  beam.x = beam.toX;
+                  beam.y = beam.toY;
+                  setLight(beam.el, beam.x, beam.y);
+                  pickNext(beam);
+                } else {
+                  var e = easeInOutCubic(Math.max(0, Math.min(1, t)));
+                  beam.x = beam.fromX + (beam.toX - beam.fromX) * e;
+                  beam.y = beam.fromY + (beam.toY - beam.fromY) * e;
+                  setLight(beam.el, beam.x, beam.y);
+                }
+              }
+            }
+
+            if (beam.mode === "lock") {
+              var lt = Math.min(1, (now - beam.lockStart) / beam.lockDur);
+              var le = easeInOutCubic(lt);
+              beam.x = beam.lockFromX + (beam.lockToX - beam.lockFromX) * le;
+              beam.y = beam.lockFromY + (beam.lockToY - beam.lockFromY) * le;
+              setLight(beam.el, beam.x, beam.y);
+              if (lt >= 1) {
+                beam.locked = true;
+                beam.el.classList.add("is-locked");
+                beam.el.setAttribute("data-name", beam.targetName);
+                var targetChip = chipMap[beam.targetName];
+                if (targetChip) {
+                  targetChip.classList.add("is-lit");
+                  targetChip.style.setProperty("--lit-color", beam.color);
+                }
+              }
+            }
+
+            if (beam.mode === "sweep") {
+              for (var hi = 0; hi < chipInfo.length; hi++) {
+                var hit = chipInfo[hi];
+                var hx = hit.x - beam.x;
+                var hy = hit.y - beam.y;
+                var hr = hit.hitR + 4;
+                if (hx * hx + hy * hy <= hr * hr) {
+                  if (!hit.node.classList.contains("is-beam")) {
+                    beamHits++;
+                    stage.setAttribute("data-beam-hits", String(beamHits));
+                  }
+                  hit.node.classList.add("is-beam");
+                  hit.node.style.setProperty("--beam-color", beam.color);
+                  hit.until = now + 220;
+                }
+              }
+            }
+          }
+
+          for (var qi = 0; qi < chipInfo.length; qi++) {
+            var q = chipInfo[qi];
+            if (q.until && now > q.until) {
+              q.node.classList.remove("is-beam");
+              q.until = 0;
+            }
+          }
+
+          if (allLocked) {
+            finishAll();
+            return;
+          }
+          rafId = window.requestAnimationFrame(frame);
+        }
+
+        for (var b = 0; b < beams.length; b++) pickNext(beams[b]);
+        rafId = window.requestAnimationFrame(frame);
       });
     });
   }
@@ -983,6 +1137,9 @@
 
       var stage = el("div", "card-stage");
       stage.setAttribute("data-total", String(n));
+      var shuffleStyle = CARD_SHUFFLES[cardShuffleCursor % CARD_SHUFFLES.length];
+      cardShuffleCursor++;
+      stage.setAttribute("data-shuffle", shuffleStyle);
       stage.classList.add("is-shuffling");
 
       var cards = [];
@@ -1007,6 +1164,18 @@
         return card;
       }
 
+      function prepShuffle(card, index, total, fanMode) {
+        var dir = index < total / 2 ? -1 : 1;
+        var baseX = fanMode ? 15 : 9;
+        var spanX = fanMode ? 11 : 13;
+        var baseY = fanMode ? 6 : 4;
+        var spanY = fanMode ? 4 : 7;
+        card.style.setProperty("--sh-x", (dir * (baseX + Math.random() * spanX)).toFixed(1) + "px");
+        card.style.setProperty("--sh-y", (((Math.random() * 2) - 1) * (baseY + Math.random() * spanY)).toFixed(1) + "px");
+        card.style.setProperty("--sh-r", (((Math.random() * 2) - 1) * (fanMode ? 3.5 : 5.5)).toFixed(1) + "deg");
+        card.style.setProperty("--sd", Math.min(170, index * 16) + "ms");
+      }
+
       if (fanMode) {
         var fan = el("div", "card-fan");
         var slots = n === 1 ? [3] : (n === 2 ? [2, 4] : [2, 3, 4]);
@@ -1018,6 +1187,7 @@
           card.style.setProperty("--r", ((i - 3) * 11) + "deg");
           card.style.setProperty("--y", (Math.abs(i - 3) * 7) + "px");
           card.style.setProperty("--d", (i * 37) + "ms");
+          prepShuffle(card, i, 7, true);
           card.style.zIndex = String(10 - Math.abs(i - 3));
           fan.appendChild(card);
           cards.push(card);
@@ -1031,6 +1201,7 @@
         for (var g = 0; g < n; g++) {
           var gc = makeCard(targets[g], true);
           gc.style.setProperty("--d", (g * 31) + "ms");
+          prepShuffle(gc, g, n, false);
           grid.appendChild(gc);
           cards.push(gc);
         }

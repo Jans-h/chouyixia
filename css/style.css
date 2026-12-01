@@ -548,6 +548,22 @@ h1, h2, h3, p { margin: 0; }
   transform: rotate(var(--r, 0deg)) translateY(var(--dy, 0px));
   transition: transform 0.28s ease, border-color 0.28s ease, box-shadow 0.28s ease, color 0.28s ease, background 0.28s ease;
 }
+.spot-chip.is-beam {
+  z-index: 3;
+  color: #fff;
+  background: rgba(24, 16, 50, 0.92);
+  border-color: var(--beam-color, #a78bfa);
+  box-shadow: 0 0 0 1px var(--beam-color, #a78bfa), 0 0 22px var(--beam-color, #a78bfa);
+  transform: rotate(0deg) translateY(-1px) scale(1.035);
+}
+.spot-chip.is-beam::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1.5px var(--beam-color, #a78bfa);
+  pointer-events: none;
+}
 .spot-chip.is-lit {
   z-index: 4;
   color: #fff;
@@ -582,7 +598,7 @@ h1, h2, h3, p { margin: 0; }
   transform: translate3d(0, 0, 0) translate(-50%, -50%);
   pointer-events: none;
   will-change: transform;
-  transition: transform 0.26s ease-out, opacity 0.3s ease, filter 0.3s ease;
+  transition: opacity 0.3s ease, filter 0.3s ease;
 }
 .spot-light::after {
   content: "";
@@ -653,6 +669,7 @@ h1, h2, h3, p { margin: 0; }
   width: 100%;
   height: 100%;
   transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
   transition: transform 0.68s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .flip-face {
@@ -660,15 +677,16 @@ h1, h2, h3, p { margin: 0; }
   inset: 0;
   display: grid;
   place-items: center;
-  overflow: hidden;
   border-radius: 16px;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
+  transform: translateZ(0.1px);
 }
 .flip-back {
   background: linear-gradient(158deg, #332a5e, #171129 70%);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 12px 26px rgba(0, 0, 0, 0.45);
+  transition: opacity 0.18s linear 0.22s, visibility 0s linear 0.22s;
 }
 .flip-back::before {
   content: "";
@@ -689,7 +707,10 @@ h1, h2, h3, p { margin: 0; }
   text-shadow: 0 0 22px rgba(139, 92, 246, 0.7);
 }
 .flip-front {
-  transform: rotateY(180deg);
+  transform: rotateY(180deg) translateZ(0.1px);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.18s linear 0.22s, visibility 0s linear 0.22s;
   background: linear-gradient(158deg, #a78bfa, #22d3ee);
   border: 1px solid rgba(255, 255, 255, 0.55);
   box-shadow: 0 12px 30px rgba(139, 92, 246, 0.35);
@@ -714,7 +735,14 @@ h1, h2, h3, p { margin: 0; }
 .card-grid .fc-name { font-size: var(--fc-font, 15px); white-space: nowrap; }
 .flip-card.is-flipped .flip-inner { transform: rotateY(180deg); }
 .flip-card.is-flipped .flip-front {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55), 0 18px 46px rgba(139, 92, 246, 0.55);
+}
+.flip-card.is-flipped .flip-back {
+  opacity: 0;
+  visibility: hidden;
 }
 .card-fan .flip-card.is-out {
   opacity: 0;
@@ -725,12 +753,31 @@ h1, h2, h3, p { margin: 0; }
   transform: rotate(var(--r, 0deg)) translateY(calc(var(--y, 0px) - 14px)) scale(1.06);
 }
 .card-stage.is-shuffling .flip-card {
-  animation: cardShuffle 0.34s ease-in-out infinite alternate;
-  animation-delay: var(--d, 0ms);
+  animation-duration: 0.48s;
+  animation-timing-function: cubic-bezier(0.3, 0.7, 0.2, 1);
+  animation-iteration-count: 1;
+  animation-delay: var(--sd, 0ms);
+  animation-fill-mode: both;
 }
-@keyframes cardShuffle {
-  from { transform: rotate(var(--r, 0deg)) translateY(var(--y, 0px)); }
-  to { transform: rotate(calc(var(--r, 0deg) + 2deg)) translateY(calc(var(--y, 0px) - 4px)); }
+.card-stage.is-shuffling[data-shuffle="fan"] .flip-card { animation-name: cardShuffleFan; }
+.card-stage.is-shuffling[data-shuffle="cut"] .flip-card { animation-name: cardShuffleCut; }
+.card-stage.is-shuffling[data-shuffle="cascade"] .flip-card { animation-name: cardShuffleCascade; }
+@keyframes cardShuffleFan {
+  0% { transform: translateX(0) translateY(var(--y, 0px)) rotate(var(--r, 0deg)); }
+  50% { transform: translateX(var(--sh-x, 0px)) translateY(calc(var(--y, 0px) + var(--sh-y, 0px))) rotate(calc(var(--r, 0deg) + var(--sh-r, 0deg))); }
+  100% { transform: translateX(0) translateY(var(--y, 0px)) rotate(var(--r, 0deg)); }
+}
+@keyframes cardShuffleCut {
+  0% { transform: translateX(0) translateY(var(--y, 0px)) rotate(var(--r, 0deg)); }
+  45% { transform: translateX(var(--sh-x, 0px)) translateY(var(--y, 0px)) rotate(calc(var(--r, 0deg) + var(--sh-r, 0deg))); }
+  70% { transform: translateX(0) translateY(calc(var(--y, 0px) + var(--sh-y, 0px))) rotate(var(--r, 0deg)); }
+  100% { transform: translateX(0) translateY(var(--y, 0px)) rotate(var(--r, 0deg)); }
+}
+@keyframes cardShuffleCascade {
+  0% { transform: translateX(0) translateY(var(--y, 0px)) rotate(var(--r, 0deg)); }
+  35% { transform: translateX(var(--sh-x, 0px)) translateY(calc(var(--y, 0px) + var(--sh-y, 0px))) rotate(calc(var(--r, 0deg) + var(--sh-r, 0deg))); }
+  65% { transform: translateX(0) translateY(calc(var(--y, 0px) + 8px)) rotate(var(--r, 0deg)); }
+  100% { transform: translateX(0) translateY(var(--y, 0px)) rotate(var(--r, 0deg)); }
 }
 
 /* ---------- 结果面板 ---------- */
