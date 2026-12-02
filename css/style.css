@@ -1189,6 +1189,14 @@ h1, h2, h3, p { margin: 0; }
   border-color: rgba(129, 140, 248, 0.38);
 }
 .btn.subtle.transfer-btn:active { background: rgba(99, 102, 241, 0.24); }
+.btn.subtle.share-import-btn {
+  width: 100%;
+  margin-top: 8px;
+  color: #c4b5fd;
+  background: rgba(139, 92, 246, 0.1);
+  border-color: rgba(167, 139, 250, 0.3);
+}
+.btn.subtle.share-import-btn:active { background: rgba(139, 92, 246, 0.2); }
 
 .preset-save-row { display: flex; gap: 8px; }
 .preset-input {
@@ -1591,6 +1599,41 @@ h1, h2, h3, p { margin: 0; }
 .share-actions { display: flex; gap: 8px; margin-top: 10px; }
 .share-actions .btn { flex: 1 1 0; height: 42px; font-size: 14px; }
 .share-tip { margin-top: 10px; }
+
+/* ---------- 从分享链接导入 ---------- */
+
+.import-modal { width: min(360px, 90vw); }
+.import-desc { margin-top: 10px !important; }
+.import-input {
+  width: 100%;
+  min-height: 86px;
+  margin-top: 12px;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink);
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.import-input:focus { border-color: rgba(139, 92, 246, 0.65); box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.14); }
+.import-input::placeholder { color: var(--faint); }
+.import-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 7px;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.import-meta span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.import-meta .meta-action { flex: 0 0 auto; }
+.import-error { color: #fca5a5 !important; font-size: 12px !important; }
 
 /* ---------- 适配 ---------- */
 

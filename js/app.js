@@ -85,6 +85,8 @@
   var guideOpen = false;
   var guideLastFocus = null;
   var shareOpen = false;
+  var importOpen = false;
+  var importLastFocus = null;
 
   /* ---------- 小工具 ---------- */
 
@@ -671,7 +673,7 @@
 
   /* ---------- 提示 ---------- */
 
-  function toast(msg) {
+  function toast(msg, ms) {
     var t = $("toast");
     if (!t) return;
     t.textContent = msg;
@@ -679,7 +681,7 @@
     window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(function () {
       t.classList.remove("is-on");
-    }, 2400);
+    }, typeof ms === "number" ? ms : 2400);
   }
 
   /* ---------- 音效 ---------- */
@@ -2232,11 +2234,9 @@
     return shareBaseUrl() + "#r=" + base64UrlFromBytes(bytes);
   }
 
-  function decodeShareHash() {
-    var hash = window.location.hash || "";
-    if (hash.indexOf("#r=") !== 0) return null;
-    var raw = hash.slice(3);
-    if (!raw) return null;
+  function decodeSharePayload(raw) {
+    raw = String(raw || "").trim();
+    if (!raw || !/^[A-Za-z0-9_-]+$/.test(raw)) return null;
     var json = "";
     try { json = utf8FromBase64Url(raw); } catch (e) { return null; }
     var data = null;
@@ -2248,6 +2248,29 @@
     if (!names.length) return null;
     var name = isStr(data.n) ? data.n.replace(/\s+/g, " ").trim().slice(0, MAX_PRESET_NAME) : "";
     return { name: name || "手机导入", d: names };
+  }
+
+  function decodeShareHash() {
+    var hash = window.location.hash || "";
+    if (hash.indexOf("#r=") !== 0) return null;
+    return decodeSharePayload(hash.slice(3));
+  }
+
+  function extractSharePayload(text) {
+    var raw = String(text || "").trim();
+    if (!raw) return null;
+    var match = raw.match(/(?:^|[#?&])r=([A-Za-z0-9_-]+)/);
+    if (match) return decodeSharePayload(match[1]);
+    raw = raw.split(/[\s#&]+/)[0];
+    if (raw.indexOf("r=") === 0) raw = raw.slice(2);
+    return decodeSharePayload(raw);
+  }
+
+  function findPresetByName(name) {
+    for (var i = 0; i < state.presets.length; i++) {
+      if (state.presets[i].name === name) return state.presets[i];
+    }
+    return null;
   }
 
   function clearShareHash() {
@@ -2312,9 +2335,10 @@
        window.location.hostname === "::1" || window.location.hostname === "[::1]");
     $("shareLink").value = url;
     $("shareMeta").textContent = "「" + name + "」· " + names.length + " 人";
-    $("shareTip").textContent = localFallback
+    var baseTip = localFallback
       ? "当前是本机地址，手机直接打开 127.0.0.1 会失败；二维码已改用线上地址，手机联网即可扫码。"
       : "链接里只有这份名单，不含其他设置；名单不会上传到服务器。";
+    $("shareTip").textContent = baseTip + " 主屏幕 App 请用「从分享链接导入」粘贴此链接。";
     renderShareQr(url);
     closeSheet();
     $("shareBackdrop").hidden = false;
@@ -2351,6 +2375,143 @@
     }
   }
 
+  function isStandaloneApp() {
+    return window.navigator.standalone === true ||
+      !!(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+  }
+
+  function importSharedRoster(data) {
+    if (!data || !isArray(data.d) || !data.d.length) return { ok: false, reason: "invalid" };
+    if (busy) return { ok: false, reason: "busy" };
+    var existing = findPresetByName(data.name);
+    if (!existing && state.presets.length >= MAX_PRESETS) return { ok: false, reason: "full" };
+
+    if (existing) {
+      existing.names = data.d.slice();
+      existing.t = Date.now();
+      var idx = state.presets.indexOf(existing);
+      if (idx > 0) {
+        state.presets.splice(idx, 1);
+        state.presets.unshift(existing);
+      }
+    } else {
+      state.presets.unshift({ id: newPresetId(), name: data.name, names: data.d.slice(), t: Date.now() });
+    }
+
+    state.names = data.d.slice(0, MAX_NAMES);
+    state.drawn = [];
+    state.count = clamp(state.count, 1, Math.min(MAX_COUNT, state.names.length));
+    var pnInput = $("presetName");
+    if (pnInput) pnInput.value = data.name;
+    hideResult(true);
+    save();
+    renderAll();
+    renderRoster(true);
+    closeSheet();
+    return { ok: true, updated: !!existing, name: data.name, count: state.names.length };
+  }
+
+  function showImportError(msg) {
+    var node = $("importError");
+    if (!node) return;
+    node.textContent = msg;
+    node.hidden = false;
+  }
+
+  function updateImportPreview() {
+    var preview = $("importPreview");
+    var err = $("importError");
+    if (err) err.hidden = true;
+    if (!preview) return;
+    var input = $("importInput");
+    var raw = input ? input.value : "";
+    if (!raw.trim()) {
+      preview.textContent = "等待粘贴链接";
+      return;
+    }
+    var data = extractSharePayload(raw);
+    if (!data) {
+      preview.textContent = "还认不出这个链接";
+      return;
+    }
+    var existing = findPresetByName(data.name);
+    preview.textContent = (existing ? "将更新「" : "将导入「") + data.name + "」· " + data.d.length + " 人";
+  }
+
+  function openImportShare() {
+    if (busy) {
+      toast("等这次抽完再导入");
+      return;
+    }
+    importLastFocus = document.activeElement;
+    var input = $("importInput");
+    if (input) input.value = "";
+    var preview = $("importPreview");
+    if (preview) preview.textContent = "等待粘贴链接";
+    var err = $("importError");
+    if (err) err.hidden = true;
+    $("importBackdrop").hidden = false;
+    $("importModal").hidden = false;
+    importOpen = true;
+    if (input) input.focus();
+  }
+
+  function closeImportShare(skipFocus) {
+    $("importBackdrop").hidden = true;
+    $("importModal").hidden = true;
+    importOpen = false;
+    var target = importLastFocus;
+    importLastFocus = null;
+    if (!skipFocus && target && document.body.contains(target) && target.offsetParent !== null) {
+      try { target.focus(); } catch (e) { /* ignore */ }
+    }
+  }
+
+  function pasteShareLink() {
+    var input = $("importInput");
+    function fallback() {
+      toast("长按输入框，选择「粘贴」");
+      if (input) input.focus();
+    }
+    if (!navigator.clipboard || !navigator.clipboard.readText) {
+      fallback();
+      return;
+    }
+    try {
+      navigator.clipboard.readText().then(function (text) {
+        if (!text || !text.trim()) {
+          toast("剪贴板是空的");
+          return;
+        }
+        if (input) input.value = text.trim();
+        updateImportPreview();
+        if (input) input.focus();
+      }, fallback);
+    } catch (e) {
+      fallback();
+    }
+  }
+
+  function doImportShare() {
+    var input = $("importInput");
+    var data = extractSharePayload(input ? input.value : "");
+    if (!data) {
+      Sound.error();
+      showImportError("这个链接无效，请重新复制完整的分享链接");
+      return;
+    }
+    var result = importSharedRoster(data);
+    if (!result.ok) {
+      Sound.error();
+      if (result.reason === "full") showImportError("预设已经满了，先在名单里删一个再导入");
+      else if (result.reason === "busy") showImportError("等这次抽完再导入");
+      else showImportError("这个链接无效，请重新复制完整的分享链接");
+      return;
+    }
+    closeImportShare(true);
+    toast((result.updated ? "已更新「" : "已汇入「") + result.name + "」· " + result.count + " 人");
+  }
+
   function handleIncomingShare() {
     var hash = window.location.hash || "";
     if (hash.indexOf("#r=") !== 0) return;
@@ -2366,10 +2527,7 @@
     }
     if (shareOpen) closeShare();
 
-    var existing = null;
-    for (var i = 0; i < state.presets.length; i++) {
-      if (state.presets[i].name === data.name) { existing = state.presets[i]; break; }
-    }
+    var existing = findPresetByName(data.name);
     if (!existing && state.presets.length >= MAX_PRESETS) {
       clearShareHash();
       toast("预设已满，先删一个再汇入");
@@ -2377,32 +2535,15 @@
     }
     clearShareHash();
     askConfirm("汇入名单？", "「" + data.name + "」共 " + data.d.length + " 人，会保存为预设并切换到这个名单。", "汇入", function () {
-      var preset = null;
-      for (var j = 0; j < state.presets.length; j++) {
-        if (state.presets[j].name === data.name) { preset = state.presets[j]; break; }
-      }
-      if (preset) {
-        preset.names = data.d.slice();
-        preset.t = Date.now();
-        var idx = state.presets.indexOf(preset);
-        if (idx > 0) {
-          state.presets.splice(idx, 1);
-          state.presets.unshift(preset);
-        }
-      } else {
-        state.presets.unshift({ id: newPresetId(), name: data.name, names: data.d.slice(), t: Date.now() });
-      }
-      state.names = data.d.slice(0, MAX_NAMES);
-      state.drawn = [];
-      state.count = clamp(state.count, 1, Math.min(MAX_COUNT, state.names.length));
-      hideResult(true);
-      save();
-      renderAll();
-      renderRoster(true);
-      renderPresetList();
+      var result = importSharedRoster(data);
       closeModal();
-      closeSheet();
-      toast("已汇入「" + data.name + "」· " + data.d.length + " 人");
+      if (!result.ok) {
+        toast(result.reason === "full" ? "预设已满，先删一个再汇入" : "这个传送到手机的链接无效");
+        return;
+      }
+      var msg = (result.updated ? "已更新「" : "已汇入「") + result.name + "」· " + result.count + " 人";
+      if (!isStandaloneApp()) msg += "；主屏幕 App 请用「从分享链接导入」";
+      toast(msg, 3600);
     });
   }
 
@@ -2720,6 +2861,15 @@
     $("shareCancel").addEventListener("click", closeShare);
     $("shareBackdrop").addEventListener("click", closeShare);
     $("btnCopyShare").addEventListener("click", copyShareLink);
+
+    $("btnImportShare").addEventListener("click", openImportShare);
+    $("importClose").addEventListener("click", function () { closeImportShare(false); });
+    $("importCancel").addEventListener("click", function () { closeImportShare(false); });
+    $("importBackdrop").addEventListener("click", function () { closeImportShare(false); });
+    $("btnPasteLink").addEventListener("click", pasteShareLink);
+    $("btnDoImportLink").addEventListener("click", doImportShare);
+    $("importInput").addEventListener("input", updateImportPreview);
+
     window.addEventListener("hashchange", handleIncomingShare);
 
     $("btnRestoreQuick").addEventListener("click", restoreAll);
@@ -2835,6 +2985,10 @@
         if (e.key === "Escape") { e.preventDefault(); closeGuide(); return; }
         if (e.key === "ArrowRight") { e.preventDefault(); nextGuide(); return; }
         if (e.key === "ArrowLeft") { e.preventDefault(); prevGuide(); return; }
+        return;
+      }
+      if (importOpen) {
+        if (e.key === "Escape") { e.preventDefault(); closeImportShare(false); }
         return;
       }
       if (shareOpen) {
