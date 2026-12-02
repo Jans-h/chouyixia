@@ -1,5 +1,5 @@
 /* 抽一下 · 离线缓存（网络优先，离线回退） */
-var CACHE_NAME = "chouyixia-v8";
+var CACHE_NAME = "chouyixia-v9";
 var ASSETS = [
   "./",
   "./index.html",
@@ -41,7 +41,7 @@ self.addEventListener("fetch", function (event) {
   var request = event.request;
   if (request.method !== "GET") return;
   event.respondWith(
-    fetch(request).then(function (response) {
+    fetch(request, { cache: "no-store" }).then(function (response) {
       if (response && response.ok && response.type === "basic") {
         var copy = response.clone();
         caches.open(CACHE_NAME).then(function (cache) {
