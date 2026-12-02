@@ -126,7 +126,9 @@
     <div class="sheet-body">
       <div class="name-editor">
         <textarea id="rosterInput" spellcheck="false" placeholder="一行一个名字，例如：&#10;张三&#10;李四&#10;王五"></textarea>
-        <div class="editor-meta"><span id="rosterCount">24 个名字</span><span class="hint">换行、逗号、顿号都能分</span></div>
+        <div class="editor-meta"><span id="rosterCount">24 个名字</span><button class="meta-action" id="btnImportRoster" type="button">从 Excel / CSV 导入</button></div>
+        <input type="file" id="rosterFile" accept=".xlsx,.csv,.txt,.tsv" hidden />
+        <p class="tip import-tip">支持 Excel（.xlsx）与 CSV；换行、逗号、顿号也能直接粘贴。</p>
       </div>
       <div class="btn-row">
         <button class="btn primary" id="btnSaveRoster" type="button">保存名单</button>
@@ -139,6 +141,7 @@
           <button class="btn primary preset-save-btn" id="btnSavePreset" type="button">保存预设</button>
         </div>
         <div class="preset-list" id="presetList"></div>
+        <button class="btn subtle transfer-btn" id="btnShareRoster" type="button">传到手机 / 生成二维码</button>
         <p class="tip">预设只保存名字，不含已抽中状态；保存不会改变当前名单，切换会清空本轮已抽中的人。</p>
       </div>
       <div class="group">
@@ -229,6 +232,25 @@
     </div>
   </div>
 
+  <div class="modal-backdrop" id="shareBackdrop" hidden></div>
+  <div class="modal share-modal" id="shareModal" hidden role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+    <div class="share-head">
+      <div>
+        <h3 id="shareTitle">传到手机</h3>
+        <p id="shareMeta">用手机相机扫码，或复制链接</p>
+      </div>
+      <button class="icon-btn share-close" id="shareClose" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="share-qr" id="shareQr"></div>
+    <label class="share-link-label" for="shareLink">链接</label>
+    <input class="share-link" id="shareLink" type="text" readonly />
+    <div class="share-actions">
+      <button class="btn primary" id="btnCopyShare" type="button">复制链接</button>
+      <button class="btn quiet" id="shareCancel" type="button">关闭</button>
+    </div>
+    <p class="tip share-tip">链接里只有这份名单，不含其他设置；名单不会上传到服务器。</p>
+  </div>
+
   <div class="guide" id="guide" hidden>
     <div class="guide-backdrop" aria-hidden="true"></div>
     <div class="guide-hole" id="guideHole" aria-hidden="true"></div>
@@ -250,6 +272,8 @@
   </div>
 </div>
 
+<script src="js/vendor/fflate.js" defer></script>
+<script src="js/vendor/qrcode.js" defer></script>
 <script src="js/app.js" defer></script>
 </body>
 </html>

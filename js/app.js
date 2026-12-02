@@ -84,6 +84,7 @@
   var guideStep = 0;
   var guideOpen = false;
   var guideLastFocus = null;
+  var shareOpen = false;
 
   /* ---------- 小工具 ---------- */
 
@@ -138,6 +139,342 @@
       if (name) out.push(name);
     }
     return uniq(out);
+  }
+
+  /* ---------- 名单文件导入 ---------- */
+
+  function readArrayBuffer(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(reader.result); };
+      reader.onerror = function () { reject(new Error("文件读取失败")); };
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  function decodeRosterText(bytes) {
+    var encodings = ["utf-8", "big5", "gbk"];
+    var best = "";
+    var bestScore = -1e9;
+    for (var i = 0; i < encodings.length; i++) {
+      try {
+        var text = new TextDecoder(encodings[i]).decode(bytes);
+        var bad = (text.match(/\uFFFD/g) || []).length;
+        var cjk = (text.match(/[\u4e00-\u9fff]/g) || []).length;
+        var score = cjk * 2 - bad * 12;
+        if (score > bestScore) { bestScore = score; best = text; }
+      } catch (e) { /* 这个编码不支持就跳过 */ }
+    }
+    return (best || new TextDecoder("utf-8").decode(bytes)).replace(/^\uFEFF/, "");
+  }
+
+  function detectDelimiter(text) {
+    var sample = text.split(/\r?\n/).slice(0, 16).join("\n");
+    var chars = ["\t", ",", ";", "，", "；"];
+    var best = ",";
+    var bestCount = 0;
+    for (var i = 0; i < chars.length; i++) {
+      var count = 0;
+      for (var j = 0; j < sample.length; j++) {
+        if (sample.charAt(j) === chars[i]) count++;
+      }
+      if (count > bestCount) { bestCount = count; best = chars[i]; }
+    }
+    return best;
+  }
+
+  function parseDelimitedRows(text, delim) {
+    var rows = [];
+    var row = [];
+    var field = "";
+    var quoted = false;
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (quoted) {
+        if (ch === '"') {
+          if (text.charAt(i + 1) === '"') { field += '"'; i++; }
+          else quoted = false;
+        } else {
+          field += ch;
+        }
+      } else if (ch === '"') {
+        quoted = true;
+      } else if (ch === delim) {
+        row.push(field);
+        field = "";
+      } else if (ch === "\n" || ch === "\r") {
+        if (ch === "\r" && text.charAt(i + 1) === "\n") i++;
+        row.push(field);
+        field = "";
+        rows.push(row);
+        row = [];
+      } else {
+        field += ch;
+      }
+    }
+    if (field.length || row.length) {
+      row.push(field);
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  var HEADER_WORDS = {
+    "姓名": 1, "名字": 1, "学生姓名": 1, "學生姓名": 1, "学生名字": 1,
+    "学生": 1, "學生": 1, "中文姓名": 1, "英文姓名": 1,
+    "name": 1, "student": 1, "student name": 1, "full name": 1, "legacy name": 1
+  };
+
+  function isHeaderCell(value) {
+    var key = String(value == null ? "" : value).replace(/\s+/g, " ").trim().toLowerCase();
+    return HEADER_WORDS[key] === 1;
+  }
+
+  function cellText(value) {
+    return String(value == null ? "" : value).replace(/\s+/g, " ").trim();
+  }
+
+  function chooseNameColumn(rows) {
+    var maxCols = 0;
+    for (var r = 0; r < rows.length; r++) {
+      if (rows[r] && rows[r].length > maxCols) maxCols = rows[r].length;
+    }
+    if (!maxCols) return 0;
+
+    var best = 0;
+    var bestScore = -1e9;
+    for (var c = 0; c < maxCols; c++) {
+      var values = [];
+      var nonEmpty = 0;
+      var cjk = 0;
+      var numeric = 0;
+      var long = 0;
+      var headerHits = 0;
+      var headerFirst = false;
+      for (var i = 0; i < rows.length; i++) {
+        var v = rows[i] ? cellText(rows[i][c]) : "";
+        if (!v) continue;
+        if (isHeaderCell(v)) {
+          headerHits++;
+          if (nonEmpty === 0) headerFirst = true;
+        }
+        nonEmpty++;
+        cjk += (v.match(/[\u4e00-\u9fff]/g) || []).length;
+        if (/^[\d\s.+\-]+$/.test(v)) numeric++;
+        if (v.length > 18) long++;
+        values.push(v);
+      }
+      if (!nonEmpty) continue;
+      var uniqueCount = uniq(values).length;
+      var score = nonEmpty * 2 + uniqueCount * 3 + Math.min(cjk, nonEmpty * 4) * 1.2
+        - numeric * 5 - long * 2 + headerHits * 45 + (headerFirst ? 10 : 0);
+      if (score > bestScore) { bestScore = score; best = c; }
+    }
+    return best;
+  }
+
+  function namesFromRows(rows) {
+    if (!rows || !rows.length) return [];
+    var col = chooseNameColumn(rows);
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+      var v = rows[i] ? cellText(rows[i][col]) : "";
+      if (!v || isHeaderCell(v)) continue;
+      if (/^[\d\s.+\-]+$/.test(v)) continue;
+      if (v.length > 40) continue;
+      out.push(v);
+    }
+    return uniq(out).slice(0, MAX_NAMES);
+  }
+
+  function parseCsvBuffer(buffer, forceDelim) {
+    var text = decodeRosterText(new Uint8Array(buffer));
+    var delim = forceDelim || detectDelimiter(text);
+    var rows = parseDelimitedRows(text, delim);
+    var names = namesFromRows(rows);
+    if (!names.length) throw new Error("没有在文件里找到名字，请确认姓名单独占一列");
+    return names;
+  }
+
+  function xlsxColIndex(ref) {
+    var letters = String(ref || "").replace(/[^A-Za-z]/g, "").toUpperCase();
+    var n = 0;
+    for (var i = 0; i < letters.length; i++) {
+      n = n * 26 + (letters.charCodeAt(i) - 64);
+    }
+    return Math.max(0, n - 1);
+  }
+
+  function normalizeXlsxTarget(target) {
+    var t = String(target || "").replace(/\\/g, "/");
+    if (t.charAt(0) === "/") return t.slice(1);
+    if (t.indexOf("xl/") === 0) return t;
+    var parts = ("xl/" + t).split("/");
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (!p || p === ".") continue;
+      if (p === "..") { out.pop(); continue; }
+      out.push(p);
+    }
+    return out.join("/");
+  }
+
+  function parseXlsxBuffer(buffer) {
+    if (!window.fflate || typeof window.fflate.unzipSync !== "function") {
+      throw new Error("Excel 读取组件没有加载，请刷新页面后再试");
+    }
+    var zip;
+    try {
+      zip = window.fflate.unzipSync(new Uint8Array(buffer));
+    } catch (e) {
+      throw new Error("这个文件不是有效的 .xlsx，请另存为 .xlsx 或 .csv");
+    }
+
+    function zipText(path) {
+      var bytes = zip[path];
+      if (!bytes) return "";
+      try { return window.fflate.strFromU8(bytes); } catch (e) { return ""; }
+    }
+
+    function xmlDoc(text) {
+      if (!text) return null;
+      try {
+        var doc = new DOMParser().parseFromString(text, "application/xml");
+        if (!doc || doc.getElementsByTagName("parsererror").length) return null;
+        return doc;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    var shared = [];
+    var ssDoc = xmlDoc(zipText("xl/sharedStrings.xml"));
+    if (ssDoc) {
+      var sis = ssDoc.getElementsByTagName("si");
+      for (var si = 0; si < sis.length; si++) {
+        var ts = sis[si].getElementsByTagName("t");
+        var s = "";
+        for (var ti = 0; ti < ts.length; ti++) s += ts[ti].textContent;
+        shared.push(s);
+      }
+    }
+
+    var relTargets = {};
+    var relDoc = xmlDoc(zipText("xl/_rels/workbook.xml.rels"));
+    if (relDoc) {
+      var rels = relDoc.getElementsByTagName("Relationship");
+      for (var ri = 0; ri < rels.length; ri++) {
+        var rid = rels[ri].getAttribute("Id");
+        var target = rels[ri].getAttribute("Target");
+        if (rid && target) relTargets[rid] = target;
+      }
+    }
+
+    var sheetPath = "";
+    var wbDoc = xmlDoc(zipText("xl/workbook.xml"));
+    if (wbDoc) {
+      var sheetNodes = wbDoc.getElementsByTagName("sheet");
+      if (sheetNodes.length) {
+        var relId = sheetNodes[0].getAttribute("r:id");
+        if (!relId) {
+          try {
+            relId = sheetNodes[0].getAttributeNS(
+              "http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id");
+          } catch (e) { relId = ""; }
+        }
+        if (relId && relTargets[relId]) sheetPath = normalizeXlsxTarget(relTargets[relId]);
+      }
+    }
+    if (!sheetPath) {
+      var keys = Object.keys(zip);
+      for (var k = 0; k < keys.length; k++) {
+        if (/^xl\/worksheets\/[^/]+\.xml$/.test(keys[k])) { sheetPath = keys[k]; break; }
+      }
+    }
+    if (!sheetPath) throw new Error("Excel 里没有找到工作表");
+
+    var sheetDoc = xmlDoc(zipText(sheetPath));
+    if (!sheetDoc) throw new Error("这个工作表读不出来，请另存为 .csv 再试");
+
+    var rowNodes = sheetDoc.getElementsByTagName("row");
+    var rows = [];
+    for (var r = 0; r < rowNodes.length && rows.length < 2000; r++) {
+      var rowNode = rowNodes[r];
+      var rowNum = parseInt(rowNode.getAttribute("r"), 10);
+      var rowIndex = rowNum > 0 ? rowNum - 1 : rows.length;
+      var cells = rowNode.getElementsByTagName("c");
+      var arr = [];
+      for (var ci = 0; ci < cells.length; ci++) {
+        var cell = cells[ci];
+        var ref = cell.getAttribute("r") || "";
+        var col = ref ? xlsxColIndex(ref) : arr.length;
+        var type = cell.getAttribute("t") || "";
+        var value = "";
+        if (type === "inlineStr") {
+          var its = cell.getElementsByTagName("t");
+          for (var iti = 0; iti < its.length; iti++) value += its[iti].textContent;
+        } else {
+          var vNode = cell.getElementsByTagName("v")[0];
+          value = vNode ? vNode.textContent : "";
+          if (type === "s") {
+            var ssIndex = parseInt(value, 10);
+            value = isFinite(ssIndex) ? (shared[ssIndex] || "") : "";
+          } else if (type === "b") {
+            value = value === "1" ? "TRUE" : "FALSE";
+          }
+        }
+        if (value !== "") arr[col] = value;
+      }
+      rows[rowIndex] = arr;
+    }
+
+    var names = namesFromRows(rows);
+    if (!names.length) throw new Error("没有在表格里找到姓名列，请把姓名单独放一列");
+    return names;
+  }
+
+  function parseRosterFile(file) {
+    var filename = file && file.name ? file.name : "";
+    var ext = filename.indexOf(".") !== -1 ? filename.split(".").pop().toLowerCase() : "";
+    if (ext === "xls") throw new Error("老版 .xls 暂不支持，请另存为 .xlsx 或 .csv");
+    return readArrayBuffer(file).then(function (buffer) {
+      var bytes = new Uint8Array(buffer);
+      var isZip = bytes.length > 3 && bytes[0] === 0x50 && bytes[1] === 0x4B;
+      if (ext === "xlsx" || isZip) return parseXlsxBuffer(buffer);
+      if (ext === "tsv") return parseCsvBuffer(buffer, "\t");
+      return parseCsvBuffer(buffer, null);
+    });
+  }
+
+  function handleRosterFile(file) {
+    if (!file) return;
+    if (file.size > 12 * 1024 * 1024) {
+      toast("文件太大了，请精简到 12MB 以内再试");
+      return;
+    }
+    var btn = $("btnImportRoster");
+    var label = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "正在读取…"; }
+    Promise.resolve().then(function () {
+      return parseRosterFile(file);
+    }).then(function (names) {
+      if (!names || !names.length) throw new Error("没有读到名字");
+      var ta = $("rosterInput");
+      ta.value = names.join("\n");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      var pn = $("presetName");
+      if (pn && !pn.value.trim()) {
+        var base = String(file.name || "").replace(/\.[^.]+$/, "").replace(/\s+/g, " ").trim().slice(0, MAX_PRESET_NAME);
+        if (base) pn.value = base;
+      }
+      toast("已读取 " + names.length + " 个名字，确认后点「保存名单」");
+    }).catch(function (err) {
+      Sound.error();
+      toast(err && err.message ? err.message : "读取失败，请换一个文件试试");
+    }).then(function () {
+      if (btn) { btn.disabled = false; btn.textContent = label; }
+    });
   }
 
   /* ---------- 状态 ---------- */
@@ -1855,6 +2192,194 @@
     });
   }
 
+
+  /* ---------- 传到手机 ---------- */
+
+  function base64UrlFromBytes(bytes) {
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return window.btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function utf8FromBase64Url(raw) {
+    var b64 = String(raw || "").replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    var bin = window.atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+
+  function buildShareLink(name, names) {
+    var payload = JSON.stringify({ v: 1, n: name, d: names.slice(0, MAX_NAMES) });
+    var bytes = new TextEncoder().encode(payload);
+    return window.location.origin + window.location.pathname + "#r=" + base64UrlFromBytes(bytes);
+  }
+
+  function decodeShareHash() {
+    var hash = window.location.hash || "";
+    if (hash.indexOf("#r=") !== 0) return null;
+    var raw = hash.slice(3);
+    if (!raw) return null;
+    var json = "";
+    try { json = utf8FromBase64Url(raw); } catch (e) { return null; }
+    var data = null;
+    try { data = JSON.parse(json); } catch (e) { return null; }
+    if (!data || data.v !== 1 || !isArray(data.d)) return null;
+    var names = uniq(data.d.filter(isStr).map(function (n) {
+      return n.replace(/\s+/g, " ").trim();
+    }).filter(function (n) { return n.length > 0; })).slice(0, MAX_NAMES);
+    if (!names.length) return null;
+    var name = isStr(data.n) ? data.n.replace(/\s+/g, " ").trim().slice(0, MAX_PRESET_NAME) : "";
+    return { name: name || "手机导入", d: names };
+  }
+
+  function clearShareHash() {
+    try {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    } catch (e) { /* ignore */ }
+  }
+
+  function renderShareQr(url) {
+    var box = $("shareQr");
+    if (!box) return;
+    box.innerHTML = "";
+    if (!window.qrcode) {
+      var p = el("p", "share-qr-empty");
+      p.textContent = "二维码组件没有加载，请直接复制下面的链接。";
+      box.appendChild(p);
+      return;
+    }
+    try {
+      var qr = window.qrcode(0, "M");
+      qr.addData(url);
+      qr.make();
+      box.innerHTML = qr.createSvgTag({
+        cellSize: 4,
+        margin: 4,
+        scalable: true,
+        alt: "名单传送二维码"
+      });
+    } catch (e) {
+      var p2 = el("p", "share-qr-empty");
+      p2.textContent = "名单太长，二维码放不下；请直接复制下面的链接。";
+      box.appendChild(p2);
+    }
+  }
+
+  function openShareRoster() {
+    if (busy) {
+      toast("等这次抽完再传");
+      return;
+    }
+    var names = parseNames($("rosterInput").value).slice(0, MAX_NAMES);
+    if (!names.length) {
+      Sound.error();
+      toast("名单还是空的，先写上名字");
+      return;
+    }
+    var nameInput = $("presetName");
+    var name = (nameInput.value || "").replace(/\s+/g, " ").trim().slice(0, MAX_PRESET_NAME);
+    if (!name) {
+      Sound.error();
+      nameInput.focus();
+      toast("先给这份名单起个名字，比如「三年二班」");
+      return;
+    }
+    var url = buildShareLink(name, names);
+    $("shareLink").value = url;
+    $("shareMeta").textContent = "「" + name + "」· " + names.length + " 人";
+    renderShareQr(url);
+    closeSheet();
+    $("shareBackdrop").hidden = false;
+    $("shareModal").hidden = false;
+    shareOpen = true;
+    $("shareClose").focus();
+  }
+
+  function closeShare() {
+    $("shareBackdrop").hidden = true;
+    $("shareModal").hidden = true;
+    shareOpen = false;
+  }
+
+  function copyShareLink() {
+    var input = $("shareLink");
+    if (!input || !input.value) return;
+    function fallback() {
+      input.focus();
+      input.select();
+      try {
+        if (document.execCommand("copy")) toast("链接已复制，发到手机打开");
+        else toast("长按链接复制");
+      } catch (e) {
+        toast("长按链接复制");
+      }
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(input.value).then(function () {
+        toast("链接已复制，发到手机打开");
+      }, fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function handleIncomingShare() {
+    var hash = window.location.hash || "";
+    if (hash.indexOf("#r=") !== 0) return;
+    var data = decodeShareHash();
+    if (!data) {
+      clearShareHash();
+      toast("这个传送到手机的链接无效");
+      return;
+    }
+    if (busy) {
+      toast("等这次抽完再汇入名单");
+      return;
+    }
+    if (shareOpen) closeShare();
+
+    var existing = null;
+    for (var i = 0; i < state.presets.length; i++) {
+      if (state.presets[i].name === data.name) { existing = state.presets[i]; break; }
+    }
+    if (!existing && state.presets.length >= MAX_PRESETS) {
+      clearShareHash();
+      toast("预设已满，先删一个再汇入");
+      return;
+    }
+    clearShareHash();
+    askConfirm("汇入名单？", "「" + data.name + "」共 " + data.d.length + " 人，会保存为预设并切换到这个名单。", "汇入", function () {
+      var preset = null;
+      for (var j = 0; j < state.presets.length; j++) {
+        if (state.presets[j].name === data.name) { preset = state.presets[j]; break; }
+      }
+      if (preset) {
+        preset.names = data.d.slice();
+        preset.t = Date.now();
+        var idx = state.presets.indexOf(preset);
+        if (idx > 0) {
+          state.presets.splice(idx, 1);
+          state.presets.unshift(preset);
+        }
+      } else {
+        state.presets.unshift({ id: newPresetId(), name: data.name, names: data.d.slice(), t: Date.now() });
+      }
+      state.names = data.d.slice(0, MAX_NAMES);
+      state.drawn = [];
+      state.count = clamp(state.count, 1, Math.min(MAX_COUNT, state.names.length));
+      hideResult(true);
+      save();
+      renderAll();
+      renderRoster(true);
+      renderPresetList();
+      closeModal();
+      closeSheet();
+      toast("已汇入「" + data.name + "」· " + data.d.length + " 人");
+    });
+  }
+
   /* ---------- 背景上传 ---------- */
 
   function handleImageFile(file) {
@@ -2155,6 +2680,22 @@
       savePresetFromEditor();
     });
 
+    $("btnImportRoster").addEventListener("click", function () {
+      $("rosterFile").click();
+    });
+    $("rosterFile").addEventListener("change", function () {
+      var file = this.files && this.files[0];
+      this.value = "";
+      handleRosterFile(file);
+    });
+
+    $("btnShareRoster").addEventListener("click", openShareRoster);
+    $("shareClose").addEventListener("click", closeShare);
+    $("shareCancel").addEventListener("click", closeShare);
+    $("shareBackdrop").addEventListener("click", closeShare);
+    $("btnCopyShare").addEventListener("click", copyShareLink);
+    window.addEventListener("hashchange", handleIncomingShare);
+
     $("btnRestoreQuick").addEventListener("click", restoreAll);
     $("btnRestoreAll").addEventListener("click", restoreAll);
 
@@ -2270,6 +2811,10 @@
         if (e.key === "ArrowLeft") { e.preventDefault(); prevGuide(); return; }
         return;
       }
+      if (shareOpen) {
+        if (e.key === "Escape") { e.preventDefault(); closeShare(); }
+        return;
+      }
       if (e.key === "Escape") {
         if (!$("modal").hidden) { closeModal(); return; }
         if (openSheetId) { closeSheet(); return; }
@@ -2327,6 +2872,7 @@
     renderAll();
     renderAnimGrid();
     renderBgGrid();
+    handleIncomingShare();
     maybeShowGuide();
     registerSW();
   }

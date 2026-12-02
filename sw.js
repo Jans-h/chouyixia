@@ -1,10 +1,12 @@
 /* 抽一下 · 离线缓存（网络优先，离线回退） */
-var CACHE_NAME = "chouyixia-v6";
+var CACHE_NAME = "chouyixia-v7";
 var ASSETS = [
   "./",
   "./index.html",
   "./css/style.css",
   "./js/app.js",
+  "./js/vendor/fflate.js",
+  "./js/vendor/qrcode.js",
   "./manifest.webmanifest",
   "./icons/icon-180.png",
   "./icons/icon-192.png",
