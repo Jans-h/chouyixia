@@ -1,5 +1,5 @@
 /* 抽一下 · 离线缓存（网络优先，离线回退） */
-var CACHE_NAME = "chouyixia-v9";
+var CACHE_NAME = "chouyixia-v10";
 var ASSETS = [
   "./",
   "./index.html",

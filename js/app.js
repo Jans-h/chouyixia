@@ -2172,6 +2172,8 @@
     state.names = preset.names.slice(0, MAX_NAMES);
     state.drawn = [];
     state.count = clamp(state.count, 1, Math.min(MAX_COUNT, state.names.length));
+    var pnInput = $("presetName");
+    if (pnInput) pnInput.value = preset.name;
     hideResult(true);
     save();
     renderAll();
@@ -2210,10 +2212,24 @@
     return new TextDecoder("utf-8").decode(bytes);
   }
 
+  var SHARE_FALLBACK_BASE = "https://jans-h.github.io/chouyixia/";
+
+  function shareBaseUrl() {
+    var proto = window.location.protocol;
+    var host = window.location.hostname;
+    if (proto === "http:" || proto === "https:") {
+      if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") {
+        return SHARE_FALLBACK_BASE;
+      }
+      return window.location.origin + window.location.pathname;
+    }
+    return SHARE_FALLBACK_BASE;
+  }
+
   function buildShareLink(name, names) {
     var payload = JSON.stringify({ v: 1, n: name, d: names.slice(0, MAX_NAMES) });
     var bytes = new TextEncoder().encode(payload);
-    return window.location.origin + window.location.pathname + "#r=" + base64UrlFromBytes(bytes);
+    return shareBaseUrl() + "#r=" + base64UrlFromBytes(bytes);
   }
 
   function decodeShareHash() {
@@ -2281,14 +2297,24 @@
     var nameInput = $("presetName");
     var name = (nameInput.value || "").replace(/\s+/g, " ").trim().slice(0, MAX_PRESET_NAME);
     if (!name) {
-      Sound.error();
-      nameInput.focus();
-      toast("先给这份名单起个名字，比如「三年二班」");
-      return;
+      for (var pi = 0; pi < state.presets.length; pi++) {
+        if (sameNames(state.names, state.presets[pi].names)) {
+          name = state.presets[pi].name;
+          break;
+        }
+      }
+      if (!name) name = "我的名单";
+      nameInput.value = name;
     }
     var url = buildShareLink(name, names);
+    var localFallback = url.indexOf(SHARE_FALLBACK_BASE) === 0 &&
+      (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1" ||
+       window.location.hostname === "::1" || window.location.hostname === "[::1]");
     $("shareLink").value = url;
     $("shareMeta").textContent = "「" + name + "」· " + names.length + " 人";
+    $("shareTip").textContent = localFallback
+      ? "当前是本机地址，手机直接打开 127.0.0.1 会失败；二维码已改用线上地址，手机联网即可扫码。"
+      : "链接里只有这份名单，不含其他设置；名单不会上传到服务器。";
     renderShareQr(url);
     closeSheet();
     $("shareBackdrop").hidden = false;
