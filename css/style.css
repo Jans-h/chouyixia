@@ -334,6 +334,37 @@ h1, h2, h3, p { margin: 0; }
 .stage.is-drawing .anim-root { opacity: 1; }
 .stage.is-drawing .anim-root.is-muted { opacity: 0; visibility: hidden; }
 
+.skip-anim {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 9px 17px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+  background: rgba(12, 10, 22, 0.66);
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.skip-anim span {
+  font-size: 10.5px;
+  color: var(--faint);
+  letter-spacing: 0.02em;
+}
+.skip-anim:active {
+  background: rgba(255, 255, 255, 0.13);
+  transform: translateX(-50%) scale(0.97);
+}
+.skip-anim[hidden] { display: none; }
+
 .anim-name {
   font-size: 22px;
   font-weight: 650;
@@ -670,7 +701,7 @@ h1, h2, h3, p { margin: 0; }
   height: 100%;
   transform-style: preserve-3d;
   -webkit-transform-style: preserve-3d;
-  transition: transform 0.68s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform var(--flip-ms, 0.68s) cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .flip-face {
   position: absolute;
@@ -687,7 +718,7 @@ h1, h2, h3, p { margin: 0; }
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 12px 26px rgba(0, 0, 0, 0.45);
   opacity: 1;
-  transition: opacity 0s linear 0.34s;
+  transition: opacity 0s linear var(--flip-half, 0.34s);
 }
 .flip-back::before {
   content: "";
@@ -710,7 +741,7 @@ h1, h2, h3, p { margin: 0; }
 .flip-front {
   transform: rotateY(180deg) translateZ(0.1px);
   opacity: 0;
-  transition: opacity 0s linear 0.34s;
+  transition: opacity 0s linear var(--flip-half, 0.34s);
   background: linear-gradient(158deg, #a78bfa, #22d3ee);
   border: 1px solid rgba(255, 255, 255, 0.55);
   box-shadow: 0 12px 30px rgba(139, 92, 246, 0.35);
@@ -750,7 +781,7 @@ h1, h2, h3, p { margin: 0; }
   transform: rotate(var(--r, 0deg)) translateY(calc(var(--y, 0px) - 14px)) scale(1.06);
 }
 .card-stage.is-shuffling .flip-card {
-  animation-duration: 0.48s;
+  animation-duration: var(--shuffle-anim-ms, 0.48s);
   animation-timing-function: cubic-bezier(0.3, 0.7, 0.2, 1);
   animation-iteration-count: 1;
   animation-delay: var(--sd, 0ms);

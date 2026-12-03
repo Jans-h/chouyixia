@@ -87,6 +87,8 @@
   var shareOpen = false;
   var importOpen = false;
   var importLastFocus = null;
+  var activeSkip = null;
+  var activeFinish = null;
 
   /* ---------- 小工具 ---------- */
 
@@ -107,6 +109,11 @@
 
   function sleep(ms) {
     return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  function animTargetMs() {
+    var sec = state && typeof state.animSec === "number" ? state.animSec : 3;
+    return Math.round(clamp(sec, 1, 6) * 1000);
   }
 
   function pad2(n) { return n < 10 ? "0" + n : String(n); }
@@ -488,6 +495,7 @@
       drawn: [],
       count: 1,
       anim: "wheel",
+      animSec: 3,
       remove: true,
       sound: true,
       bg: { kind: "preset", preset: "aurora", image: "", dim: 30, blur: 0, x: 0, y: 0, zoom: 1, rotate: 0 },
@@ -557,6 +565,9 @@
       out.count = clamp(Math.round(s.count), 1, MAX_COUNT);
     }
     if (isStr(s.anim) && findAnim(s.anim)) out.anim = s.anim;
+    if (typeof s.animSec === "number" && isFinite(s.animSec)) {
+      out.animSec = clamp(Math.round(s.animSec * 2) / 2, 1, 6);
+    }
     if (typeof s.remove === "boolean") out.remove = s.remove;
     if (typeof s.sound === "boolean") out.sound = s.sound;
 
@@ -970,6 +981,19 @@
 
   function animWheel(picks) {
     return new Promise(function (resolve) {
+      var finished = false;
+      var finishTimer = 0;
+      var rafId = 0;
+      function settleNow() {
+        if (finished) return;
+        finished = true;
+        if (rafId) { window.cancelAnimationFrame(rafId); rafId = 0; }
+        if (finishTimer) { window.clearTimeout(finishTimer); finishTimer = 0; }
+        activeSkip = null;
+        resolve();
+      }
+      activeSkip = settleNow;
+
       var root = $("animRoot");
       var pool = getPool();
       if (!pool.length) pool = picks.slice();
@@ -1046,8 +1070,9 @@
       clearAnimRoot();
       root.appendChild(wrap);
 
-      var dur = 3200;
-      disc.style.transition = "transform " + (dur - 180) + "ms cubic-bezier(.12,.78,.16,1)";
+      var targetMs = animTargetMs();
+      var dur = Math.max(700, targetMs - 300);
+      disc.style.transition = "transform " + Math.max(420, dur - 180) + "ms cubic-bezier(.12,.78,.16,1)";
       disc.style.transform = "rotate(0deg)";
       void disc.offsetWidth;
       window.requestAnimationFrame(function () {
@@ -1084,6 +1109,7 @@
       var flickCursor = 0;
       var lastFlickAt = 0;
       function tick(ts) {
+        if (finished) return;
         if (!startedAt) startedAt = ts;
         var angle = currentDiscAngle();
         uprightLabels(angle);
@@ -1105,11 +1131,12 @@
             Sound.tick();
           }
         }
-        if (ts - startedAt < dur) window.requestAnimationFrame(tick);
+        if (ts - startedAt < dur) rafId = window.requestAnimationFrame(tick);
       }
-      window.requestAnimationFrame(tick);
+      rafId = window.requestAnimationFrame(tick);
 
-      window.setTimeout(function () {
+      finishTimer = window.setTimeout(function () {
+        if (finished) return;
         uprightLabels(currentDiscAngle());
         nameEl.textContent = picks.length === 1 ? picks[0] : (picks[0] + " +" + (picks.length - 1));
         for (var qi = 0; qi < pointers.length; qi++) {
@@ -1118,13 +1145,26 @@
           if (ft) ft.style.setProperty("--pointer-flick", "0deg");
         }
         Sound.thud();
-        window.setTimeout(resolve, 300);
+        finishTimer = window.setTimeout(settleNow, 300);
       }, dur);
     });
   }
 
   function animSlot(picks) {
     return new Promise(function (resolve) {
+      var finished = false;
+      var finishTimer = 0;
+      var tickTimer = 0;
+      function settleNow() {
+        if (finished) return;
+        finished = true;
+        if (tickTimer) { window.clearInterval(tickTimer); tickTimer = 0; }
+        if (finishTimer) { window.clearTimeout(finishTimer); finishTimer = 0; }
+        activeSkip = null;
+        resolve();
+      }
+      activeSkip = settleNow;
+
       var root = $("animRoot");
       var pool = getPool();
       if (!pool.length) pool = picks.slice();
@@ -1194,12 +1234,12 @@
       var firstItem = machine.querySelector(".reel-item");
       if (firstItem) itemH = Math.round(firstItem.getBoundingClientRect().height) || itemH;
 
-      var longest = 0;
+      var targetMs = animTargetMs();
+      var total = Math.max(900, targetMs - 120);
       for (var r = 0; r < reelMeta.length; r++) {
         (function (meta, idx) {
           var target = meta.target;
-          var dur = 2000 + (idx % 3) * 380 + Math.floor(Math.random() * 120);
-          longest = Math.max(longest, dur);
+          var dur = Math.max(420, Math.round(total * (0.72 + (idx % 3) * 0.09)) + Math.floor(Math.random() * 50));
           meta.strip.style.transition = "transform " + dur + "ms cubic-bezier(.12,.72,.12,1)";
           meta.strip.style.transform = "translateY(0px)";
           void meta.strip.offsetWidth;
@@ -1209,12 +1249,14 @@
         })(reelMeta[r], r);
       }
 
-      var timer = window.setInterval(function () { Sound.tick(); }, 85);
-      window.setTimeout(function () {
-        window.clearInterval(timer);
+      tickTimer = window.setInterval(function () { Sound.tick(); }, 85);
+      finishTimer = window.setTimeout(function () {
+        if (finished) return;
+        window.clearInterval(tickTimer);
+        tickTimer = 0;
         Sound.thud();
-        resolve();
-      }, longest + 120);
+        settleNow();
+      }, total + 120);
     });
   }
 
@@ -1235,6 +1277,19 @@
 
   function animSpotlight(picks) {
     return new Promise(function (resolve) {
+      var settled = false;
+      var settleTimer = 0;
+      var rafHandle = 0;
+      function settleNow() {
+        if (settled) return;
+        settled = true;
+        if (rafHandle) { window.cancelAnimationFrame(rafHandle); rafHandle = 0; }
+        if (settleTimer) { window.clearTimeout(settleTimer); settleTimer = 0; }
+        activeSkip = null;
+        resolve();
+      }
+      activeSkip = settleNow;
+
       var root = $("animRoot");
       var pool = getPool();
       if (!pool.length) pool = picks.slice();
@@ -1278,10 +1333,11 @@
       root.appendChild(stage);
 
       window.requestAnimationFrame(function () {
+        if (settled) return;
         var chips = stage.querySelectorAll(".spot-chip");
         var stageRect = stage.getBoundingClientRect();
         if (!chips.length || !stageRect.width) {
-          window.setTimeout(resolve, 900);
+          settleTimer = window.setTimeout(settleNow, 900);
           return;
         }
 
@@ -1326,6 +1382,8 @@
           ? function () { return window.performance.now(); }
           : function () { return Date.now(); };
         var reduceMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+        var lockDurMs = reduceMotion ? 160 : Math.max(140, Math.round(animTargetMs() * 0.14));
+        var lockAtOffset = reduceMotion ? 700 : Math.round(animTargetMs() * 0.72);
 
         var beams = [];
         for (var i = 0; i < targets.length; i++) {
@@ -1359,7 +1417,7 @@
             lockToX: startX,
             lockToY: startY,
             lockStart: 0,
-            lockDur: reduceMotion ? 160 : 360,
+            lockDur: lockDurMs,
             locked: false
           });
         }
@@ -1367,8 +1425,7 @@
         stage.setAttribute("data-beam-hits", "0");
         var beamHits = 0;
         var startAt = nowFn();
-        var lockAt = startAt + (reduceMotion ? 700 : 2300);
-        var rafId = 0;
+        var lockAt = startAt + lockAtOffset;
         var finished = false;
 
         function pickNext(beam) {
@@ -1402,17 +1459,17 @@
           beam.lockToX = p.x;
           beam.lockToY = p.y;
           beam.lockStart = now;
-          beam.lockDur = reduceMotion ? 160 : 360;
+          beam.lockDur = lockDurMs;
         }
 
         function finishAll() {
           if (finished) return;
           finished = true;
-          if (rafId) window.cancelAnimationFrame(rafId);
+          if (rafHandle) { window.cancelAnimationFrame(rafHandle); rafHandle = 0; }
           stage.classList.add("is-locked");
           clearBeams();
           Sound.thud();
-          window.setTimeout(resolve, 420);
+          settleTimer = window.setTimeout(settleNow, reduceMotion ? 300 : Math.max(180, Math.round(animTargetMs() * 0.14)));
         }
 
         function frame(now) {
@@ -1491,17 +1548,41 @@
             finishAll();
             return;
           }
-          rafId = window.requestAnimationFrame(frame);
+          rafHandle = window.requestAnimationFrame(frame);
         }
 
         for (var b = 0; b < beams.length; b++) pickNext(beams[b]);
-        rafId = window.requestAnimationFrame(frame);
+        rafHandle = window.requestAnimationFrame(frame);
       });
     });
   }
 
   function animCards(picks) {
     return new Promise(function (resolve) {
+      var finished = false;
+      var timers = [];
+      var shuffleSound = 0;
+      function later(fn, ms) {
+        var id = window.setTimeout(function () {
+          var at = timers.indexOf(id);
+          if (at !== -1) timers.splice(at, 1);
+          if (finished) return;
+          fn();
+        }, ms);
+        timers.push(id);
+        return id;
+      }
+      function settleNow() {
+        if (finished) return;
+        finished = true;
+        for (var i = 0; i < timers.length; i++) window.clearTimeout(timers[i]);
+        timers = [];
+        if (shuffleSound) { window.clearInterval(shuffleSound); shuffleSound = 0; }
+        activeSkip = null;
+        resolve();
+      }
+      activeSkip = settleNow;
+
       var root = $("animRoot");
       var pool = getPool();
       if (!pool.length) pool = picks.slice();
@@ -1602,10 +1683,23 @@
         }
       }
 
-      var shuffleSound = window.setInterval(function () { Sound.tick(); }, 110);
+      var targetMs = animTargetMs();
+      var shuffleMs = Math.max(380, Math.min(1600, Math.round(targetMs * 0.42)));
+      var available = Math.max(260, targetMs - shuffleMs);
+      var flipAnimMs = Math.max(160, Math.min(760, Math.round(targetMs * 0.18)));
+      var revealCount = Math.max(1, winnerCards.length);
+      var revealBudget = Math.max(120, available - 160);
+      var stagger = revealCount > 1
+        ? Math.max(0, Math.min(150, Math.round((revealBudget - flipAnimMs - 80) / (revealCount - 1))))
+        : 0;
+      stage.style.setProperty("--shuffle-anim-ms", Math.max(180, shuffleMs - 180) + "ms");
+      stage.style.setProperty("--flip-ms", flipAnimMs + "ms");
+      stage.style.setProperty("--flip-half", Math.round(flipAnimMs / 2) + "ms");
 
-      window.setTimeout(function () {
-        window.clearInterval(shuffleSound);
+      shuffleSound = window.setInterval(function () { Sound.tick(); }, 110);
+
+      later(function () {
+        if (shuffleSound) { window.clearInterval(shuffleSound); shuffleSound = 0; }
         stage.classList.remove("is-shuffling");
 
         for (var j = 0; j < cards.length; j++) {
@@ -1615,25 +1709,21 @@
           if (fanMode) winnerCards[k].classList.add("is-winner");
         }
 
-        var stagger = fanMode ? 120 : 95;
-        var lastDelay = 0;
         for (var w = 0; w < winnerCards.length; w++) {
           (function (card, index, name) {
-            var delay = index * stagger;
-            lastDelay = delay;
-            window.setTimeout(function () {
+            later(function () {
               card.querySelector(".fc-name").textContent = name;
               card.classList.add("is-flipped");
               Sound.tick();
-            }, 80 + delay);
+            }, 80 + index * stagger);
           })(winnerCards[w], w, targets[w]);
         }
 
-        window.setTimeout(function () {
+        later(function () {
           Sound.thud();
-          resolve();
-        }, 80 + lastDelay + 760);
-      }, 1500);
+          settleNow();
+        }, available);
+      }, shuffleMs);
     });
   }
 
@@ -1658,6 +1748,9 @@
   function startDraw() {
     if (busy) return;
     if (!$("modal").hidden) return;
+
+    var skipBtn = $("btnSkipAnim");
+    if (skipBtn) skipBtn.hidden = true;
 
     var toastEl = $("toast");
     if (toastEl) {
@@ -1686,22 +1779,47 @@
     Sound.unlock();
 
     var settled = false;
+    var fallbackTimer = 0;
     function finish() {
       if (settled) return;
       settled = true;
+      if (fallbackTimer) { window.clearTimeout(fallbackTimer); fallbackTimer = 0; }
+      activeSkip = null;
+      activeFinish = null;
       busy = false;
+      if (skipBtn) skipBtn.hidden = true;
       if (overflow) {
         toast("池里只剩 " + pool.length + " 人，这次抽 " + n + " 个");
       }
       finishDraw(picks);
     }
 
+    activeFinish = finish;
+    activeSkip = null;
+    if (skipBtn) skipBtn.hidden = false;
+
     Promise.resolve()
       .then(function () { return runAnim(picks); })
       .then(finish)
       .catch(finish);
 
-    window.setTimeout(function () { finish(); }, 7000);
+    fallbackTimer = window.setTimeout(function () {
+      fallbackTimer = 0;
+      finish();
+    }, Math.max(1800, animTargetMs() + 1600));
+  }
+
+  function skipCurrentDraw() {
+    if (!busy) return;
+    var cancel = activeSkip;
+    activeSkip = null;
+    if (cancel) cancel();
+    if (activeFinish) {
+      var finish = activeFinish;
+      activeFinish = null;
+      finish();
+    }
+    clearAnimRoot();
   }
 
   function finishDraw(picks) {
@@ -1772,6 +1890,7 @@
     renderRemovedChips();
     renderHistory();
     renderPresetList();
+    renderAnimSec();
   }
 
   function renderPool() {
@@ -1894,6 +2013,14 @@
         list.appendChild(row);
       })(state.history[i]);
     }
+  }
+
+  function renderAnimSec() {
+    var input = $("animSec");
+    var out = $("animSecVal");
+    if (!input) return;
+    input.value = String(state.animSec);
+    if (out) out.textContent = state.animSec.toFixed(1) + " 秒";
   }
 
   function renderAnimGrid() {
@@ -2784,6 +2911,7 @@
   function bindEvents() {
     $("orb").addEventListener("click", startDraw);
     $("btnDraw").addEventListener("click", startDraw);
+    $("btnSkipAnim").addEventListener("click", skipCurrentDraw);
 
     $("btnMinus").addEventListener("click", function () { setCount(state.count - 1); });
     $("btnPlus").addEventListener("click", function () { setCount(state.count + 1); });
@@ -2897,6 +3025,15 @@
         closeSheet();
         toast("已恢复默认");
       });
+    });
+
+    $("animSec").addEventListener("input", function () {
+      state.animSec = clamp(Math.round(Number(this.value) * 2) / 2, 1, 6);
+      renderAnimSec();
+      saveSoon();
+    });
+    $("animSec").addEventListener("change", function () {
+      window.clearTimeout(saveTimer); saveTimer = 0; save();
     });
 
     $("bgDim").addEventListener("input", function () {
