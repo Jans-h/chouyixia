@@ -54,7 +54,7 @@
       place: "top",
       pad: 8,
       title: "一次抽几个人",
-      desc: "用底部加减号选人数，最多 30 人。开着「抽中移除」，抽过的人下一轮不会重复出现；想重复抽就关掉它。"
+      desc: "用底部加减号选人数，最多 30 人。开着「抽中移除」，抽过的人下一轮不会重复出现；打开「跳过动画」就直接出结果。"
     },
     {
       target: "#btnDraw",
@@ -498,6 +498,7 @@
       animSec: 3,
       remove: true,
       sound: true,
+      skipAnim: false,
       bg: { kind: "preset", preset: "aurora", image: "", dim: 30, blur: 0, x: 0, y: 0, zoom: 1, rotate: 0 },
       history: [],
       presets: [],
@@ -570,6 +571,7 @@
     }
     if (typeof s.remove === "boolean") out.remove = s.remove;
     if (typeof s.sound === "boolean") out.sound = s.sound;
+    if (typeof s.skipAnim === "boolean") out.skipAnim = s.skipAnim;
 
     if (s.bg && typeof s.bg === "object") {
       var bg = s.bg;
@@ -983,12 +985,14 @@
     return new Promise(function (resolve) {
       var finished = false;
       var finishTimer = 0;
+      var lockTimer = 0;
       var rafId = 0;
       function settleNow() {
         if (finished) return;
         finished = true;
         if (rafId) { window.cancelAnimationFrame(rafId); rafId = 0; }
         if (finishTimer) { window.clearTimeout(finishTimer); finishTimer = 0; }
+        if (lockTimer) { window.clearTimeout(lockTimer); lockTimer = 0; }
         activeSkip = null;
         resolve();
       }
@@ -1072,7 +1076,7 @@
 
       var targetMs = animTargetMs();
       var dur = Math.max(700, targetMs - 300);
-      disc.style.transition = "transform " + Math.max(420, dur - 180) + "ms cubic-bezier(.12,.78,.16,1)";
+      disc.style.transition = "transform " + dur + "ms cubic-bezier(.12,.78,.16,1)";
       disc.style.transform = "rotate(0deg)";
       void disc.offsetWidth;
       window.requestAnimationFrame(function () {
@@ -1104,7 +1108,6 @@
       }
 
       var startedAt = 0;
-      var lastTick = 0;
       var lastBoundary = -1;
       var flickCursor = 0;
       var lastFlickAt = 0;
@@ -1121,22 +1124,20 @@
             lastFlickAt = ts;
             flickPointer(pointers[flickCursor % pointers.length], (flickCursor % 2 ? -1 : 1) * (14 + Math.random() * 7));
             flickCursor++;
-          }
-          lastBoundary = boundary;
-        }
-        if (ts - startedAt < dur - 420) {
-          if (ts - lastTick > 92) {
-            lastTick = ts;
             nameEl.textContent = randomName();
             Sound.tick();
           }
+          lastBoundary = boundary;
         }
         if (ts - startedAt < dur) rafId = window.requestAnimationFrame(tick);
       }
       rafId = window.requestAnimationFrame(tick);
 
-      finishTimer = window.setTimeout(function () {
-        if (finished) return;
+      var locked = false;
+      function lockWheel() {
+        if (finished || locked) return;
+        locked = true;
+        if (lockTimer) { window.clearTimeout(lockTimer); lockTimer = 0; }
         uprightLabels(currentDiscAngle());
         nameEl.textContent = picks.length === 1 ? picks[0] : (picks[0] + " +" + (picks.length - 1));
         for (var qi = 0; qi < pointers.length; qi++) {
@@ -1146,7 +1147,13 @@
         }
         Sound.thud();
         finishTimer = window.setTimeout(settleNow, 300);
-      }, dur);
+      }
+      disc.addEventListener("transitionend", function (event) {
+        if (event && event.target !== disc) return;
+        if (event && event.propertyName && event.propertyName !== "transform") return;
+        lockWheel();
+      });
+      lockTimer = window.setTimeout(lockWheel, dur + 140);
     });
   }
 
@@ -1236,10 +1243,12 @@
 
       var targetMs = animTargetMs();
       var total = Math.max(900, targetMs - 120);
+      var lastStop = 0;
       for (var r = 0; r < reelMeta.length; r++) {
         (function (meta, idx) {
           var target = meta.target;
-          var dur = Math.max(420, Math.round(total * (0.72 + (idx % 3) * 0.09)) + Math.floor(Math.random() * 50));
+          var dur = Math.max(420, Math.round(total * (0.80 + (idx % 3) * 0.10)) + Math.floor(Math.random() * 30));
+          lastStop = Math.max(lastStop, dur);
           meta.strip.style.transition = "transform " + dur + "ms cubic-bezier(.12,.72,.12,1)";
           meta.strip.style.transform = "translateY(0px)";
           void meta.strip.offsetWidth;
@@ -1256,7 +1265,7 @@
         tickTimer = 0;
         Sound.thud();
         settleNow();
-      }, total + 120);
+      }, Math.max(total + 60, lastStop + 50));
     });
   }
 
@@ -1692,6 +1701,9 @@
       var stagger = revealCount > 1
         ? Math.max(0, Math.min(150, Math.round((revealBudget - flipAnimMs - 80) / (revealCount - 1))))
         : 0;
+      var revealStart = revealCount === 1
+        ? Math.max(80, available - flipAnimMs - 120)
+        : 80;
       stage.style.setProperty("--shuffle-anim-ms", Math.max(180, shuffleMs - 180) + "ms");
       stage.style.setProperty("--flip-ms", flipAnimMs + "ms");
       stage.style.setProperty("--flip-half", Math.round(flipAnimMs / 2) + "ms");
@@ -1715,7 +1727,7 @@
               card.querySelector(".fc-name").textContent = name;
               card.classList.add("is-flipped");
               Sound.tick();
-            }, 80 + index * stagger);
+            }, revealStart + index * stagger);
           })(winnerCards[w], w, targets[w]);
         }
 
@@ -1774,9 +1786,18 @@
     var picks = sample(pool, n);
 
     hideResult(true);
+    Sound.unlock();
+
+    if (state.skipAnim) {
+      if (overflow) {
+        toast("池里只剩 " + pool.length + " 人，这次抽 " + n + " 个");
+      }
+      finishDraw(picks);
+      return;
+    }
+
     busy = true;
     setStageDrawing(true);
-    Sound.unlock();
 
     var settled = false;
     var fallbackTimer = 0;
@@ -1913,11 +1934,13 @@
     var sub = "点击开始";
     if (!pool.length) sub = "名单是空的";
     else if (n > pool.length) sub = "只够抽 " + pool.length + " 人";
+    else if (state.skipAnim) sub = "直接出结果";
     $("drawSub").textContent = sub;
 
     $("btnPlus").disabled = n >= MAX_COUNT;
     $("btnMinus").disabled = n <= 1;
     $("toggleRemove").setAttribute("aria-checked", state.remove ? "true" : "false");
+    $("toggleSkipAnim").setAttribute("aria-checked", state.skipAnim ? "true" : "false");
     $("swRemove").setAttribute("aria-checked", state.remove ? "true" : "false");
     $("swSound").setAttribute("aria-checked", state.sound ? "true" : "false");
   }
@@ -2921,6 +2944,17 @@
       save();
       renderControls();
       toast(state.remove ? "抽中的人会移出名单" : "抽中的人留在名单里");
+    });
+
+    $("toggleSkipAnim").addEventListener("click", function () {
+      state.skipAnim = !state.skipAnim;
+      save();
+      renderControls();
+      if (state.skipAnim) {
+        toast(busy ? "已开启：这次抽完，下次直接出结果" : "已开启：抽签直接出结果");
+      } else {
+        toast("已恢复抽签动画");
+      }
     });
 
     $("btnRoster").addEventListener("click", function () { openSheet("sheetRoster"); });

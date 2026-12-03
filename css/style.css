@@ -1015,6 +1015,19 @@ h1, h2, h3, p { margin: 0; }
 .toggle[aria-checked="true"] .toggle-thumb { transform: translateX(16px); }
 .toggle-label { font-size: 13px; color: var(--muted); white-space: nowrap; }
 
+.toggle.quick-skip {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 5px 12px 5px 8px;
+}
+.quick-note {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--faint);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
 .draw-btn {
   position: relative;
   overflow: hidden;
@@ -1672,6 +1685,9 @@ h1, h2, h3, p { margin: 0; }
   .orb { width: clamp(136px, 40vw, 168px); height: clamp(136px, 40vw, 168px); }
   .orb-num { font-size: clamp(40px, 12vw, 52px); }
   .idle { gap: 14px; }
+  .controls { gap: 8px; padding-top: 8px; }
+  .quick-skip { padding-top: 4px; padding-bottom: 4px; }
+  .quick-note { display: none; }
   .draw-btn { height: 58px; }
   .result-panel { top: 38px; }
 }
@@ -1835,6 +1851,8 @@ h1, h2, h3, p { margin: 0; }
   }
   .toggle[aria-checked="true"] .toggle-thumb { transform: translateX(18px); }
   .toggle-label { font-size: 15px; }
+  .quick-skip { padding: 9px 14px 9px 10px; }
+  .quick-note { font-size: 12.5px; }
   .draw-btn {
     height: 82px;
     border-radius: 24px;
